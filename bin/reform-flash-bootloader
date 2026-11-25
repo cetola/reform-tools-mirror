@@ -443,7 +443,7 @@ for dev in "$@"; do
   esac
 
   # Check if the target device already contains the expected contents
-  set -- --bytes="$((bootloadersize - FLASHBIN_OFFSET))"
+  set -- --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))"
   if [ "$ZERO" != "yes" ]; then
     set -- "$@" --ignore-initial="0:$FLASHBIN_OFFSET" - "$IMAGE"
   else
