@@ -20,9 +20,13 @@ MAN1=$(patsubst bin/%,man/%.1,$(BINPROGS))
 REFORM_CHECK_INSTALLED_DISTRO ?= $(shell sh -c .\ reform-check/common.sh\;\ detect_backend_from_os_release)
 REFORM_CHECK_INSTALLED_BACKEND=reform-check/distro/$(REFORM_CHECK_INSTALLED_DISTRO).sh
 
+# This variable should be set by the caller of this makefile
+# In Debian, debhelper will set it to PKG_CONFIG=$(DEB_HOST_MULTIARCH)-pkg-config
+PKG_CONFIG ?= $(CROSS_COMPILE)pkg-config
+
 # Plymouth integration is optional. If the build host doesn't have
 # it, skip building and installing the boot splash bits.
-HAVE_PLYMOUTH := $(shell command -v pkgconf >/dev/null 2>&1 && pkgconf --exists ply-splash-core 2>/dev/null && echo yes)
+HAVE_PLYMOUTH := $(shell command -v $(PKG_CONFIG) >/dev/null 2>&1 && $(PKG_CONFIG) --exists ply-splash-core 2>/dev/null && echo yes)
 
 .PHONY: all
 all: man $(if $(HAVE_PLYMOUTH),plymouth)
