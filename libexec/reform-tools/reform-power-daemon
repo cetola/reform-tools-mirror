@@ -20,7 +20,7 @@ if ! grep -q "MNT Pocket Reform with RCORE RK3588 Module" /proc/device-tree/mode
 fi
 
 if ! lsmod | grep -E "(reform2_lpc|mnt_sc)"; then
-	echo "Fatal: neither reform2_lpc nor mnt_sc module loaded. Please upgrade all firmware (using gnome-firmware or fwupdmgr update) and (before rebooting) update these Debian packages: apt update; apt install linux-image-mnt-reform-arm64 reform-tools. Then reboot." >&2
+  echo "Fatal: neither reform2_lpc nor mnt_sc module loaded. Please upgrade all firmware (using gnome-firmware or fwupdmgr update) and (before rebooting) update these Debian packages: apt update; apt install linux-image-mnt-reform-arm64 reform-tools. Then reboot." >&2
   exit 2
 fi
 
@@ -54,15 +54,17 @@ prev_power_state=""
 
 # Policy when powered by batteries
 bat_max_gpu_freq="300000000"
-bat_nvme_pstate="2" # SSD low power state
-bat_full_capacity="80" # minimum battery percentage to allow high power state with AC connectedf but "Not charging"
+## SSD low power state
+bat_nvme_pstate="2"
 
 # Policy when powered by AC adapter and batteries have enough charge
 # (intermittent charger dropouts can cause system brownouts on low battery)
+ac_cpu_governor="schedutil"
 ac_max_gpu_freq="1000000000"
-ac_cpu_governor="schedutil" # TODO could also be: "performance", especially on Classic Reform
-ac_nvme_pstate="0" # SSD max power state
-ac_min_capacity="50" # minimum battery percentage to allow high power state
+# SSD max power state
+ac_nvme_pstate="0"
+# minimum battery percentage to allow high power state
+ac_min_capacity="50"
 
 while sleep 0.5; do
   bat_status=$(cat $bat_path/status)
