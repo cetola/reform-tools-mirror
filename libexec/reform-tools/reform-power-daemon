@@ -62,25 +62,25 @@ bat_full_capacity="80" # minimum battery percentage to allow high power state wi
 ac_max_gpu_freq="1000000000"
 ac_cpu_governor="schedutil" # TODO could also be: "performance", especially on Classic Reform
 ac_nvme_pstate="0" # SSD max power state
-ac_min_capacity="50" # minimum battery percentage to allow high power state with AC connected
+ac_min_capacity="50" # minimum battery percentage to allow high power state
 
 while sleep 0.5; do
   bat_status=$(cat $bat_path/status)
   bat_capacity=$(cat $bat_path/capacity)
 
-  if [[ "$bat_status" == "Charging" ]]; then
+  if [[ $bat_status == "Charging" ]]; then
     power_state="high"
   fi
 
-  if [[ "$bat_status" == "Not charging" ]]; then
+  if [[ $bat_status == "Not charging" ]]; then
     power_state="high"
   fi
 
-  if [[ "$bat_status" == "Full" ]]; then
+  if [[ $bat_status == "Full" ]]; then
     power_state="high"
   fi
 
-  if [[ "$bat_status" == "Discharging" || $bat_capacity -lt $ac_min_capacity ]]; then
+  if [[ $bat_capacity -lt $ac_min_capacity ]]; then
     power_state="low"
   fi
 
