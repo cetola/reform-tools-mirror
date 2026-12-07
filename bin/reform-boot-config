@@ -593,7 +593,7 @@ if [ "$EMMC" = true ]; then
         if [ "$DEV_MMC_BOOT0" = true ]; then
           realdev="/dev/${DEV_MMC}boot0"
         fi
-        if cmp --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "$realdev" 2>/dev/null; then
+        if cmp --quiet --bytes="$bootloadersize" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "$realdev" 2>/dev/null; then
           echo "E: The space where the bootloader would've been on eMMC is all zeroes." >&2
           echo "E: Removal of your SD-card will make your system unbootable but" >&2
           echo "E: leaving your SD-card plugged in will make your bootloader prefer booting" >&2

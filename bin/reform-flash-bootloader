@@ -31,7 +31,7 @@ usage() {
   echo "               via --image. Device short-hands are disabled. Flashing to emmc is" >&2
   echo "               disabled." >&2
   echo "  --check      Test if flash.bin and requested DEVICE(s) contain the latest bootloader" >&2
-  echo "               and exit zero if yes and non-zero if not." >&2
+  echo "               and exit zero if yes and non-zero if not (incompatible with --zero)." >&2
   echo "  --verbose    Print with higher verbosity." >&2
   echo "  --dry-run    Do not perform the actual flashing." >&2
   echo "" >&2
@@ -117,6 +117,11 @@ while getopts :hfi:-: OPTCHAR; do
   esac
 done
 shift "$((OPTIND - 1))"
+
+if [ "$ZERO" = "yes" ] && [ "$CHECK" = "yes" ]; then
+  echo "E: --zero is incompatible with --check" >&2
+  exit 1
+fi
 
 if [ "$(id -u)" -ne 0 ] && [ "$DRYRUN" != "yes" ]; then
   echo "reform-flash-bootloader has to be run as root / using sudo."
@@ -280,6 +285,44 @@ if [ "$((bootloadersize % 512))" -ne 0 ]; then
   exit 1
 fi
 
+if [ "$((BOOTLOADER_OFFSET % 512))" -ne 0 ]; then
+  echo "E: the offset of the bootloader must be a multiple of 512 bytes" >&2
+  exit 1
+fi
+
+# Some bootloaders need to write data at offset zero (bpi-cm6 k1 writes an 80
+# byte bootinfo table) and some at offset 512. The former needs to leave alone
+# byte 440 and later to not wipe MBR. The latter can never work with guid
+# partitioning. The former needs to leave space for MBR and guid partition
+# tables. We need to punch holes if the relevant ranges are zeroed out in the
+# flash.bin and error out if they would overwrite an existing MBR or GPT. By
+# default the hole starts and ends at zero (no hole punching)
+HOLE_START=0
+HOLE_END=0
+
+# This is its own function because it uses "$@" and must not change the global
+# array because that one stores the list of devices this script is to act on
+hole_is_zero() {
+  set --
+  if [ "$BOOTLOADER_OFFSET" -le "$HOLE_START" ]; then
+    set -- "$@" --ignore-initial="$((HOLE_START - BOOTLOADEROFFSET)):0"
+    if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+      set -- "$@" --bytes="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_START))"
+    else
+      set -- "$@" --bytes="$((HOLE_END - HOLE_START))"
+    fi
+  else
+    set -- "$@" --ignore-initial="0:0"
+    if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+      # if the bootloader is completely inside the hole, something went wrong
+      echo "E: logic error: bootloader is completely inside the zeroed area" >&2
+      exit 1
+    fi
+    set -- "$@" --bytes="$((HOLE_END - BOOTLOADER_OFFSET))"
+  fi
+  cmp "$@" "$IMAGE" /dev/zero
+}
+
 # check if there is enough free space at the beginning of the disk
 for dev in "$@"; do
   case $dev in
@@ -331,20 +374,41 @@ for dev in "$@"; do
       continue
       ;;
     msdos)
-      if [ "$BOOTLOADER_OFFSET" -lt 512 ]; then
-        echo "E: The bootloader would be flashed with an offset of $BOOTLOADER_OFFSET which would overwrite parts of the" >&2
-        echo "E: MBR partition table which requires 512 bytes of space at the beginning of $realdev" >&2
-        exit 1
+      echo "I: MBR found on $realdev" >&2
+      # make sure that a hole can be punched into the bootloader image (must
+      # be all zero from byte 440 to 512) if the bootloader occupies that range
+      if [ "$BOOTLOADER_OFFSET" -lt 512 ] && [ "$((BOOTLOADER_OFFSET + bootloadersize))" -ge 440 ]; then
+        HOLE_START=440
+        HOLE_END=512
       fi
       ;;
     gpt)
-      if [ "$BOOTLOADER_OFFSET" -lt 17408 ]; then
-        echo "E: The bootloader would be flashed with an offset of $BOOTLOADER_OFFSET which would overwrite parts of the" >&2
-        echo "E: GUID partition table which requires 17408 bytes of space at the beginning of $realdev" >&2
-        exit 1
+      echo "I: GPT found on $realdev" >&2
+      # make sure that a hole can be punched into the bootloader image (must
+      # be all zero from byte 440 to 17408) if the bootloader occupies that
+      # range
+      if [ "$BOOTLOADER_OFFSET" -lt 17408 ] && [ "$((BOOTLOADER_OFFSET + bootloadersize))" -ge 440 ]; then
+        HOLE_START=440
+        HOLE_END=17408
       fi
       ;;
   esac
+
+  if [ "$ZERO" != "yes" ] && [ "$((HOLE_END - HOLE_START))" -ne 0 ]; then
+    # If the bootloader is all zeroes in the offending range, then we can
+    # just punch a hole
+    if ! hole_is_zero; then
+      echo "E: The bootloader would be flashed with an offset of $BOOTLOADER_OFFSET which would overwrite parts of the" >&2
+      echo "E: partition table which requires bytes $HOLE_START to $HOLE_END at the beginning of $realdev" >&2
+      exit 1
+    fi
+  fi
+
+  # Maybe we can simplify flashing by making the hole start at 0
+  # Test if the range starting at 0 is only zeroes
+  if [ "$ZERO" != "yes" ] && [ "$HOLE_START" -gt 0 ] && cmp --quiet --bytes="$HOLE_END" "$IMAGE" /dev/zero; then
+    HOLE_START=0
+  fi
 
   num_parts=$(parted --json --script "$realdev" unit B print | jq --raw-output '.disk.partitions | length')
   if [ "$num_parts" -eq 0 ]; then
@@ -355,9 +419,9 @@ for dev in "$@"; do
   firstpartstart=$(parted --json --script "$realdev" unit B print | jq --raw-output '.disk.partitions[0].start')
   # strip off trailing B
   firstpartstart=${firstpartstart%B}
-  if [ "$((BOOTLOADER_OFFSET - FLASHBIN_OFFSET + bootloadersize))" -ge "$firstpartstart" ]; then
+  if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -ge "$firstpartstart" ]; then
     echo "E: The first partition on $realdev starts at $firstpartstart and would be overwritten by the bootloader" >&2
-    echo "E: make sure that the first $((BOOTLOADER_OFFSET - FLASHBIN_OFFSET + bootloadersize)) bytes are free on $realdev" >&2
+    echo "E: make sure that the first $((BOOTLOADER_OFFSET + bootloadersize)) bytes are free on $realdev" >&2
     exit 1
   fi
 done
@@ -426,6 +490,47 @@ if [ "$EMMC_BOOT" = warn ] && [ "$FORCE" != "yes" ] && [ "$CHECK" != "yes" ]; th
   done
 fi
 
+trap 'rm -f $tmpbootloader' EXIT INT TERM
+tmpbootloader="$(mktemp --tmp reform-flash-bootloader.XXXXXXXXXX)"
+
+read_bootloader() {
+  # We use "dd iflag=direct" (which uses O_DIRECT) in the hopes that we read
+  # from the device directly instead of re-using existing caches.
+  set -- if="$realdev" of="$tmpbootloader" bs=512 skip="$((BOOTLOADER_OFFSET / 512))" count="$((bootloadersize / 512))" iflag=direct status=none
+  if [ "$VERBOSE" = "yes" ]; then
+    echo "D: Running: dd $*" >&2
+  fi
+  dd "$@"
+  # Punch a hole in what we read if necessary
+  # No need to do this for --zero
+  if [ "$ZERO" != "yes" ] && [ "$((HOLE_END - HOLE_START))" -ne 0 ] && [ "$BOOTLOADER_OFFSET" -lt "$HOLE_END" ] && [ "$((BOOTLOADER_OFFSET + bootloadersize))" -gt "$HOLE_START" ]; then
+    # bs=1 is horrible but this script is not run often and waiting a second
+    # longer is better than the complexity of enforcing that the hole start and
+    # end align to a certain multiple
+    set -- status=none if=/dev/zero of="$tmpbootloader" bs=1 conv=notrunc
+    if [ "$BOOTLOADER_OFFSET" -le "$HOLE_START" ]; then
+      set -- "$@" seek="$HOLE_START"
+      if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+        set -- "$@" count="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_START))"
+      else
+        set -- "$@" count="$((HOLE_END - HOLE_START))"
+      fi
+    else
+      set -- "$@" seek="$BOOTLOADER_OFFSET"
+      if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+        # if the bootloader is completely inside the hole, something went wrong
+        echo "E: logic error: bootloader is completely inside the zeroed area" >&2
+        exit 1
+      fi
+      set -- "$@" count="$((HOLE_END - BOOTLOADER_OFFSET))"
+    fi
+    if [ "$VERBOSE" = "yes" ]; then
+      echo "D: Running: dd $*" >&2
+    fi
+    dd "$@"
+  fi
+}
+
 # do the flashing
 for dev in "$@"; do
   case $dev in
@@ -443,16 +548,15 @@ for dev in "$@"; do
   esac
 
   # Check if the target device already contains the expected contents
-  set -- --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))"
+  read_bootloader
+  # set args of cmp depending on $ZERO
+  set -- --quiet --bytes="$bootloadersize"
   if [ "$ZERO" != "yes" ]; then
-    set -- "$@" --ignore-initial="0:$FLASHBIN_OFFSET" - "$IMAGE"
+    set -- "$@" "$IMAGE"
   else
-    set -- "$@" --bytes="$((bootloadersize - FLASHBIN_OFFSET))" - /dev/zero
+    set -- "$@" /dev/zero
   fi
-  # We use "dd iflag=direct" (which uses O_DIRECT) in the hopes that we read
-  # from the device directly instead of re-using existing caches.
-  if dd if="$realdev" bs=512 skip="$((BOOTLOADER_OFFSET / 512))" count="$(((bootloadersize - FLASHBIN_OFFSET) / 512))" iflag=direct status=none \
-    | cmp "$@"; then
+  if cmp --quiet "$@" "$tmpbootloader"; then
     if [ "$CHECK" = "yes" ]; then
       echo "I: $realdev contains the same bytes as $IMAGE" >&2
       continue
@@ -502,22 +606,100 @@ for dev in "$@"; do
       fi
       ;;
   esac
-  set -- of="$realdev" bs=512 seek="$((BOOTLOADER_OFFSET / 512))" skip="$((FLASHBIN_OFFSET / 512))" conv=fdatasync
-  if [ "$ZERO" != "yes" ]; then
-    # write bootloader binary
-    set -- if="$IMAGE" "$@"
-  else
-    # write zeroes instead of the bootloader image
-    set -- if="/dev/zero" "$@" count="$(((bootloadersize - FLASHBIN_OFFSET) / 512))"
-  fi
-  if [ "$DRYRUN" = "yes" ]; then
-    echo "S: Simulating: dd $*" >&2
-  else
-    if [ "$VERBOSE" = "yes" ]; then
-      echo "D: Running: dd $*" >&2
+
+  if [ "$BOOTLOADER_OFFSET" -ge "$HOLE_START" ] || [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+    # The easy case: no hole punching and we can get away with calling dd only
+    # once.
+
+    set -- of="$realdev" conv=fdatasync status=none
+    if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -ge $HOLE_START ] && [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
+      # make sure (again) that flash.bin is all zero where its content should
+      # get skipped
+      if ! cmp --quiet --ignore-initial="$((HOLE_START - BOOTLOADER_OFFSET)):0" --bytes="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_START))" "$IMAGE" /dev/zero; then
+        echo "E: The bootloader is not zeroed where a hole is to be punched" >&2
+        exit 1
+      fi
+      # bs=1 is terrible performance but otherwise we'd need to make sure that
+      # the hole start and end align to some sort of multiple
+      set -- "$@" bs=1 seek="$BOOTLOADER_OFFSET" count="$((HOLE_START - BOOTLOADER_OFFSET))"
+    elif [ "$BOOTLOADER_OFFSET" -ge "$HOLE_START" ] && [ "$BOOTLOADER_OFFSET" -lt "$HOLE_END" ]; then
+      # make sure (again) that flash.bin is all zero where its content should
+      # get skipped
+      if ! cmp --quiet --bytes="$((HOLE_END - BOOTLOADER_OFFSET))" "$IMAGE" /dev/zero; then
+        echo "E: The bootloader is not zeroed where a hole is to be punched" >&2
+        exit 1
+      fi
+      # bs=1 is terrible performance but otherwise we'd need to make sure that
+      # the hole start and end align to some sort of multiple
+      set -- "$@" bs=1 seek="$HOLE_END" skip="$((HOLE_END - BOOTLOADER_OFFSET))" count="$((bootloadersize - HOLE_END + BOOTLOADER_OFFSET))"
+    else
+      # no hole punching
+      set -- "$@" bs=512 seek="$((BOOTLOADER_OFFSET / 512))" count="$((bootloadersize / 512))"
     fi
-    dd "$@"
+    if [ "$ZERO" != "yes" ]; then
+      # write bootloader binary
+      set -- if="$IMAGE" "$@"
+    else
+      # write zeroes instead of the bootloader image
+      set -- if="/dev/zero" "$@"
+    fi
+    if [ "$DRYRUN" = "yes" ]; then
+      echo "S: Simulating: dd $*" >&2
+    else
+      if [ "$VERBOSE" = "yes" ]; then
+        echo "D: Running: dd $*" >&2
+      fi
+      dd "$@"
+    fi
+  else
+    # Now we have to run dd twice -- for the part before the hole and for the
+    # part after the hole.
+    #
+    # Sanity checks because this codepath is becoming complicated...
+    if [ "$BOOTLOADER_OFFSET" -gt "$HOLE_END" ]; then
+      echo "E: logic error $BOOTLOADER_OFFSET > $HOLE_END" >&2
+      exit 1
+    fi
+
+    # First flash from BOOTLOADER_OFFSET to HOLE_START.
+    # bs=1 is terrible performance but otherwise we'd need to make sure that
+    # the hole start and end align to some sort of multiple.
+    set -- status=none bs=1 of="$realdev" conv=fdatasync seek="$BOOTLOADER_OFFSET" count="$((HOLE_START - BOOTLOADER_OFFSET))"
+    if [ "$ZERO" != "yes" ]; then
+      # write bootloader binary
+      set -- if="$IMAGE" "$@"
+    else
+      # write zeroes instead of the bootloader image
+      set -- if="/dev/zero" "$@"
+    fi
+    if [ "$DRYRUN" = "yes" ]; then
+      echo "S: Simulating: dd $*" >&2
+    else
+      if [ "$VERBOSE" = "yes" ]; then
+        echo "D: Running: dd $*" >&2
+      fi
+      dd "$@"
+    fi
+
+    # Now flash from HOLE_END to BOOTLOADER_OFFSET + bootloadersize
+    set -- status=none bs=1 of="$realdev" conv=fdatasync skip="$HOLE_END" seek="$HOLE_END" count="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_END))"
+    if [ "$ZERO" != "yes" ]; then
+      # write bootloader binary
+      set -- if="$IMAGE" "$@"
+    else
+      # write zeroes instead of the bootloader image
+      set -- if="/dev/zero" "$@"
+    fi
+    if [ "$DRYRUN" = "yes" ]; then
+      echo "S: Simulating: dd $*" >&2
+    else
+      if [ "$VERBOSE" = "yes" ]; then
+        echo "D: Running: dd $*" >&2
+      fi
+      dd "$@"
+    fi
   fi
+
   case $dev in
     emmc | "/dev/${DEV_MMC}"*)
       if [ "$DEV_MMC_BOOT0" = true ]; then
@@ -543,16 +725,15 @@ for dev in "$@"; do
   fi
 
   # For the extra paranoid, read back what got written and compare.
-  set -- --bytes="$((bootloadersize - FLASHBIN_OFFSET))"
+  read_bootloader
+  # set args of cmp depending on $ZERO
+  set -- --bytes="$bootloadersize"
   if [ "$ZERO" != "yes" ]; then
-    set -- "$@" --ignore-initial="0:$FLASHBIN_OFFSET" - "$IMAGE"
+    set -- "$@" "$IMAGE"
   else
-    set -- "$@" --bytes="$((bootloadersize - FLASHBIN_OFFSET))" - /dev/zero
+    set -- "$@" /dev/zero
   fi
-  # We use "dd iflag=direct" (which uses O_DIRECT) in the hopes that we read
-  # from the device directly instead of re-using existing caches.
-  if dd if="$realdev" bs=512 skip="$((BOOTLOADER_OFFSET / 512))" count="$(((bootloadersize - FLASHBIN_OFFSET) / 512))" iflag=direct \
-    | cmp "$@"; then
+  if cmp --quiet "$@" "$tmpbootloader"; then
     echo "I: Successfully read the same bytes from $realdev as were written before" >&2
   else
     echo "E: Did not get the same bytes back which were written"
@@ -563,17 +744,12 @@ for dev in "$@"; do
   # were written
   if [ "$IMAGE" = "/boot/flash.bin" ] && [ "$ZERO" != "yes" ]; then
     echo "I: Reading bootloader from $realdev and comparing sha1sum" >&2
-    trap 'rm -f $tmpbootloader' EXIT INT TERM
-    tmpbootloader="$(mktemp)"
-    dd if="$realdev" of="$tmpbootloader" bs=512 seek=$((FLASHBIN_OFFSET / 512)) skip="$((BOOTLOADER_OFFSET / 512))" count="$(((bootloadersize - FLASHBIN_OFFSET) / 512))"
     if echo "$BOOTLOADER_SHA1  $tmpbootloader" | sha1sum --strict --check >/dev/null 2>&1; then
       echo "I: sha1sum check successful" >&2
     else
       echo "E: sha1sum hash sum mismatch: bootloader on $realdev has an unexpected checksum" >&2
       exit 1
     fi
-    rm "$tmpbootloader"
-    trap - EXIT INT TERM
   fi
 done
 
@@ -597,3 +773,6 @@ if [ -z "$MACHINE" ]; then
     ;;
   esac
 fi
+
+rm "$tmpbootloader"
+trap - EXIT INT TERM

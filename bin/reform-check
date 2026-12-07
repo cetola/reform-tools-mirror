@@ -685,7 +685,7 @@ else
     if [ "$DEV_MMC_BOOT0" = true ]; then
       realdev="/dev/${DEV_MMC}boot0"
     fi
-    if cmp --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))" "--ignore-initial=$FLASHBIN_OFFSET:$BOOTLOADER_OFFSET" "/boot/flash.bin" "$realdev" 2>/dev/null; then
+    if cmp --quiet --bytes="$bootloadersize" "--ignore-initial=0:$BOOTLOADER_OFFSET" "/boot/flash.bin" "$realdev" 2>/dev/null; then
       echo "I: eMMC contains the latest bootloader version ${BOOTLOADER_TAG}" >&2
     else
       echo "W: eMMC does not contain latest bootloader" >&2
@@ -694,14 +694,14 @@ else
       if [ "$EMMC_BOOT" = warn ]; then
         echo "I: note that updating the bootloader on eMMC on your platform is not without risk!" >&2
       fi
-      if cmp --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "$realdev" 2>/dev/null; then
+      if cmp --quiet --bytes="$bootloadersize" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "$realdev" 2>/dev/null; then
         echo "I: The space where the bootloader would've been on eMMC is all zeroes." >&2
       fi
     fi
   fi
 
   if [ "$SD_BOOT" != false ] && [ -e "/dev/$DEV_SD" ]; then
-    if cmp --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))" --ignore-initial="$FLASHBIN_OFFSET:$BOOTLOADER_OFFSET" "/boot/flash.bin" "/dev/$DEV_SD" 2>/dev/null; then
+    if cmp --quiet --bytes="$bootloadersize" --ignore-initial="0:$BOOTLOADER_OFFSET" "/boot/flash.bin" "/dev/$DEV_SD" 2>/dev/null; then
       echo "I: SD-card contains the latest bootloader version ${BOOTLOADER_TAG}" >&2
     else
       echo "W: SD-Card does not contain latest bootloader" >&2
@@ -710,7 +710,7 @@ else
       if [ "$SD_BOOT" = warn ]; then
         echo "I: note that updating the bootloader on SD-card on your platform is not without risk!" >&2
       fi
-      if cmp --quiet --bytes="$((bootloadersize - FLASHBIN_OFFSET))" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "/dev/$DEV_SD" 2>/dev/null; then
+      if cmp --quiet --bytes="$bootloadersize" "--ignore-initial=0:$BOOTLOADER_OFFSET" /dev/zero "/dev/$DEV_SD" 2>/dev/null; then
         echo "I: The space where the bootloader would've been on SD-Card is all zeroes." >&2
       fi
     fi
