@@ -123,10 +123,23 @@ if [ "$ZERO" = "yes" ] && [ "$CHECK" = "yes" ]; then
   exit 1
 fi
 
-if [ "$(id -u)" -ne 0 ] && [ "$DRYRUN" != "yes" ]; then
-  echo "reform-flash-bootloader has to be run as root / using sudo."
-  exit 1
-fi
+for dev in "$@"; do
+  case $dev in "/dev/"* | "sd" | "emmc")
+    if [ "$(id -u)" -ne 0 ] && [ "$DRYRUN" != "yes" ]; then
+      echo "reform-flash-bootloader has to be run as root / using sudo."
+      exit 1
+    fi
+    ;;
+  *)
+    if [ ! -f "$dev" ] || [ ! -w "$dev" ]; then
+      if [ "$FORCE" != "yes" ]; then
+        echo "reform-flash-bootloader has to be run as root / using sudo."
+        exit 1
+      fi
+    fi
+    ;;
+  esac
+done
 
 if ! command -v parted >/dev/null && [ "$DRYRUN" = "yes" ]; then
   # parted was not found in $PATH
@@ -353,8 +366,7 @@ for dev in "$@"; do
       echo "S: $realdev is not a block device but that's okay because this is a simulation" >&2
       continue
     else
-      echo "E: $realdev is not a block device" >&2
-      exit 1
+      echo "I: $realdev is not a block device" >&2
     fi
   elif [ ! -r "$realdev" ]; then
     if [ "$DRYRUN" = "yes" ]; then
@@ -362,6 +374,14 @@ for dev in "$@"; do
       continue
     else
       echo "E: $realdev is not readable" >&2
+      exit 1
+    fi
+  elif [ ! -w "$realdev" ]; then
+    if [ "$DRYRUN" = "yes" ]; then
+      echo "S: $realdev is not writable but that's okay because this is a simulation" >&2
+      continue
+    else
+      echo "E: $realdev is not writable" >&2
       exit 1
     fi
   fi
@@ -611,7 +631,7 @@ for dev in "$@"; do
     # The easy case: no hole punching and we can get away with calling dd only
     # once.
 
-    set -- of="$realdev" conv=fdatasync status=none
+    set -- of="$realdev" conv=fdatasync,notrunc status=none
     if [ "$((BOOTLOADER_OFFSET + bootloadersize))" -ge $HOLE_START ] && [ "$((BOOTLOADER_OFFSET + bootloadersize))" -lt "$HOLE_END" ]; then
       # make sure (again) that flash.bin is all zero where its content should
       # get skipped
@@ -664,7 +684,7 @@ for dev in "$@"; do
     # First flash from BOOTLOADER_OFFSET to HOLE_START.
     # bs=1 is terrible performance but otherwise we'd need to make sure that
     # the hole start and end align to some sort of multiple.
-    set -- status=none bs=1 of="$realdev" conv=fdatasync seek="$BOOTLOADER_OFFSET" count="$((HOLE_START - BOOTLOADER_OFFSET))"
+    set -- status=none bs=1 of="$realdev" conv=fdatasync,notrunc seek="$BOOTLOADER_OFFSET" count="$((HOLE_START - BOOTLOADER_OFFSET))"
     if [ "$ZERO" != "yes" ]; then
       # write bootloader binary
       set -- if="$IMAGE" "$@"
@@ -682,7 +702,7 @@ for dev in "$@"; do
     fi
 
     # Now flash from HOLE_END to BOOTLOADER_OFFSET + bootloadersize
-    set -- status=none bs=1 of="$realdev" conv=fdatasync skip="$HOLE_END" seek="$HOLE_END" count="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_END))"
+    set -- status=none bs=1 of="$realdev" conv=fdatasync,notrunc skip="$HOLE_END" seek="$HOLE_END" count="$((BOOTLOADER_OFFSET + bootloadersize - HOLE_END))"
     if [ "$ZERO" != "yes" ]; then
       # write bootloader binary
       set -- if="$IMAGE" "$@"
