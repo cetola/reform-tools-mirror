@@ -153,6 +153,11 @@ if ! command -v parted >/dev/null; then
   exit 1
 fi
 
+if ! command -v jq >/dev/null; then
+  echo "E: unable to find jq utility" >&2
+  exit 1
+fi
+
 # Even with --machine is used to override the machine config to load, we are
 # loading the native machine config to be able to forbid flashing to eMMC.
 # Since eMMC might be named differently in the config passed via --machine
