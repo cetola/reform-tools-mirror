@@ -1,3 +1,37 @@
+1.90 (2026-12-11)
+================
+
+ * machines/MNT * with i.MX8MP Module.conf: u-boot 2026-11-20
+ * bin/reform-flash-bootloader:
+    - allow to leave a "hole" for mbr or gpt
+    - allow writing to regular files (disk images) as non-root user
+    - allow flashing on machines without /proc/device-tree/model if --machine
+    - check for jq
+ * add machines/MNT Pocket Reform with BPI-CM6 K1 Module.conf
+ * remove reform-handbook and pocket-reform-handbook
+ * gnome schemas: restore overview-on-startup, as current behavior is buggy
+ * add imx_lcdif to initramfs
+ * remove legacy asound.state
+ * initramfs-tools/hooks/reform: add qcs8550 firmware files
+ * Quasar 8550:
+    - initramfs-tools/hooks/reform: add firmware files
+    - add ALSA UCM profiles for next/pocket (TL) and classic reform (WM)
+ * bin/reform-check:
+    - output the diff with colors
+    - check if KWIN_FORCE_SW_CURSOR and PAN_MESA_DEBUG are set
+    - warning about missing reform2_lpc on Pocket Reform
+    - read battery percentage when sysctl firmware is outdated
+    - record problematic u-boot versions 2026-01-28 and older
+    - don't warn about missing qcacld on imx8m+ if kernel is 7.3 or newer
+ * schemas/20_reform.gschema.override: Remove xwayland-native-scaling from
+   experimental-features in org.gnome.mutter:GNOME
+ * reform-hw-setup: get rid of init_qca9377_wifi
+ * modprobe.d: allow ath10k_sdio driver for imx8mp wifi
+ * machines/MNT * with i.MX8MP Module.conf: update bootargs with value from
+   uboot console=ttymxc1,115200
+ * machines/MNT * with RCORE RK3588 Module.conf: bump u-boot to 2026-08-19
+ * flash-kernel/ubootenv.d/00reform2_ubootenv: bump dtb and initrd offsets
+
 1.89 (2026-09-15)
 =================
 
