@@ -207,7 +207,7 @@ install-debian-tooling:
 
 .PHONY: clean
 clean:
-	rm -f man/*.1 plymouth/background.png
+	rm -f man/*.1 plymouth/background.png plymouth/monobar.so
 
 .PHONY: lint
 lint:
