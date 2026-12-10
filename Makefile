@@ -20,6 +20,8 @@ MAN1=$(patsubst bin/%,man/%.1,$(BINPROGS))
 REFORM_CHECK_INSTALLED_DISTRO ?= $(shell sh -c .\ reform-check/common.sh\;\ detect_backend_from_os_release)
 REFORM_CHECK_INSTALLED_BACKEND=reform-check/distro/$(REFORM_CHECK_INSTALLED_DISTRO).sh
 
+CC ?= $(CROSS_COMPILE)gcc
+
 # This variable should be set by the caller of this makefile
 # In Debian, debhelper will set it to PKG_CONFIG=$(DEB_HOST_MULTIARCH)-pkg-config
 PKG_CONFIG ?= $(CROSS_COMPILE)pkg-config
@@ -75,7 +77,7 @@ man/%.1: bin/%
 		--output="$@";                                                \
 
 plymouth/monobar.so: plymouth/monobar.c
-	$(CC) $< -o $@ $(CPPFLAGS) $(CFLAGS) $(shell pkgconf --cflags --libs ply-splash-core) -Wall -fPIC -pedantic -Wextra -std=c23 -shared $(LDFLAGS)
+	$(CC) $< -o $@ $(CPPFLAGS) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags --libs ply-splash-core) -Wall -fPIC -pedantic -Wextra -std=c23 -shared $(LDFLAGS)
 
 plymouth/background.png: ./share/backgrounds/mnt-reform-next-y2k.jpg
 	convert $< -resize 1920x1080 $@
