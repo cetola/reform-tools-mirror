@@ -342,7 +342,7 @@ case "$MODEL" in
           BAT_PERC="$(dbus-send --print-reply=literal --system --dest=org.freedesktop.UPower /org/freedesktop/UPower/devices/battery_BAT0 org.freedesktop.DBus.Properties.Get string:org.freedesktop.UPower.Device string:Percentage | awk '{print $3}')"
           case "$BAT_PERC" in
             *[!0123456789]* | 0?* | "") echo "W: unable to read battery level" >&2 ;;
-            *) "I: Battery percentage: $BAT_PERC" >&2 ;;
+            *) echo "I: Battery percentage: $BAT_PERC" >&2 ;;
           esac
         fi
       else
