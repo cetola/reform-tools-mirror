@@ -20,7 +20,7 @@ if ! grep -q "MNT Pocket Reform with RCORE RK3588 Module" /proc/device-tree/mode
 fi
 
 if ! (lsmod | grep -E "(reform2_lpc|mnt_sc)" || grep 'mnt-sc' /lib/modules/"$(uname -r)"/modules.builtin); then
-  echo "Fatal: neither reform2_lpc nor mnt_sc module loaded. Please upgrade all firmware (using gnome-firmware or fwupdmgr update) and (before rebooting) update these Debian packages: apt update; apt install linux-image-mnt-reform-arm64 reform-tools. Then reboot." >&2
+  echo "Fatal: neither reform2_lpc nor mnt_sc module loaded. Please upgrade all firmware (using gnome-firmware or fwupdmgr update) and (before rebooting) and update or install the reform-tools and MNT Linux flavor packages for your distro, and reboot." >&2
   exit 2
 fi
 
